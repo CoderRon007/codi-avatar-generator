@@ -116,10 +116,16 @@ export function FlagIcon({ flag, width = 36 }: { flag: string; width?: number })
 }
 
 /* ------------------------------------------------------------------------- */
-/* Codi                                                                      */
+/* Codi: the pixel-art community astronaut                                   */
+/* Drawn on a 44x48 cell grid. bodyColor = suit, trimColor = visor frame and  */
+/* accents. Expressions render as pixel glyphs on the helmet screen.          */
 /* ------------------------------------------------------------------------- */
 
 const NEON = "#2ef2ff";
+const CELL = 8;
+const GRID_W = 42; // visible width; the drawing starts at cell 3
+const GRID_H = 48;
+export const CODI_VIEWBOX = { w: GRID_W * CELL, h: GRID_H * CELL };
 
 function shade(hex: string, amt: number) {
   // amt -1..1: darken (<0) or lighten (>0) a #rrggbb color
@@ -132,12 +138,55 @@ function shade(hex: string, amt: number) {
   return `#${ch.map((c) => c.toString(16).padStart(2, "0")).join("")}`;
 }
 
+function luminance(hex: string) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex);
+  if (!m) return 1;
+  const n = parseInt(m[1], 16);
+  return (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+}
+
+// 3x5 pixel font for helmet expressions
+const FONT: Record<string, string[]> = {
+  ">": ["X..", ".X.", "..X", ".X.", "X.."],
+  "<": ["..X", ".X.", "X..", ".X.", "..X"],
+  "-": ["...", "...", "XXX", "...", "..."],
+  _: ["...", "...", "...", "...", "XXX"],
+  ":": ["...", ".X.", "...", ".X.", "..."],
+  ")": ["X..", ".X.", ".X.", ".X.", "X.."],
+  "(": ["..X", ".X.", ".X.", ".X.", "..X"],
+  "^": ["...", ".X.", "X.X", "...", "..."],
+  o: ["...", "XXX", "X.X", "XXX", "..."],
+  "0": ["XXX", "X.X", "X.X", "X.X", "XXX"],
+  ".": ["...", "...", "...", "...", ".X."],
+  p: ["XX.", "X.X", "XX.", "X..", "X.."],
+  " ": ["...", "...", "...", "...", "..."],
+};
+
+function glyphCells(text: string): Array<[number, number]> {
+  const chars = [...text.toLowerCase()].slice(0, 3);
+  const width = chars.length * 4 - 1;
+  const ox = 11 + Math.floor((14 - width) / 2);
+  const oy = 7;
+  const cells: Array<[number, number]> = [];
+  chars.forEach((ch, i) => {
+    const g = FONT[ch] ?? FONT[" "];
+    g.forEach((row, y) =>
+      [...row].forEach((px, x) => {
+        if (px === "X") cells.push([ox + i * 4 + x, oy + y]);
+      }),
+    );
+  });
+  return cells;
+}
+
+type R = [x: number, y: number, w: number, h: number];
+
 export type CodiAvatarProps = {
   codi: Codi;
   cape?: Cape;
   helmet?: Helmet;
   size?: number;
-  /** Disable float/blink animation (used for export). */
+  /** Disable float animation (used for export). */
   still?: boolean;
   className?: string;
 };
@@ -148,46 +197,44 @@ export const CodiAvatar = forwardRef<SVGSVGElement, CodiAvatarProps>(function Co
 ) {
   const uid = useId().replace(/:/g, "");
   const id = (s: string) => `${s}-${uid}`;
-  const body = codi.bodyColor;
-  const trim = codi.trimColor;
-  const bodyDark = shade(body, -0.18);
-  const trimDark = shade(trim, -0.25);
+  const dark = luminance(codi.bodyColor) < 0.35;
+  const W = codi.bodyColor; // suit
+  const S = shade(W, dark ? 0.18 : -0.16); // suit shade (neck, legs, edges)
+  const T = codi.trimColor; // visor frame, accents
+  const L = shade(T, 0.45); // light trim (cuffs, glyphs)
   const neon = helmet === "neon";
-  const visorText = neon ? NEON : "#7ef9ff";
+  const glyph = neon ? NEON : L;
+  const frame = neon ? NEON : T;
+  const capeA = cape === "champion" ? "#e44ccf" : "#f2b84b";
+  const capeB = cape === "champion" ? "#8a3cff" : "#c9861a";
 
-  const capeFill =
-    cape === "champion" ? `url(#${id("cape-champ")})` : cape === "veteran" ? `url(#${id("cape-vet")})` : null;
+  const px = (r: R, fill: string, key?: string | number, extra?: Record<string, unknown>) => (
+    <rect key={key} x={r[0] * CELL} y={r[1] * CELL} width={r[2] * CELL} height={r[3] * CELL} fill={fill} {...extra} />
+  );
+  const many = (rs: R[], fill: string, prefix: string) => rs.map((r, i) => px(r, fill, `${prefix}${i}`));
+
+  // chest panel: 3x3 colored pixels
+  const chest: Array<[number, number, string]> = [
+    [15, 23, L], [17, 23, T], [19, 23, "#1f8a83"],
+    [15, 25, "#2e4a7a"], [17, 25, shade(T, 0.65)], [19, 25, "#8fe3ee"],
+    [15, 27, "#8fe3ee"], [17, 27, "#1f8a83"], [19, 27, T],
+  ];
 
   return (
     <svg
       ref={ref}
       xmlns="http://www.w3.org/2000/svg"
-      viewBox="0 0 300 360"
+      viewBox={`${3 * CELL} 0 ${CODI_VIEWBOX.w} ${CODI_VIEWBOX.h}`}
       width={size}
-      height={(size * 360) / 300}
+      height={(size * CODI_VIEWBOX.h) / CODI_VIEWBOX.w}
       role="img"
       aria-label={`${codi.name || "Codi"} avatar`}
       className={`block mx-auto ${className}`}
+      shapeRendering="crispEdges"
     >
       <defs>
-        <linearGradient id={id("body")} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor={shade(body, 0.12)} />
-          <stop offset="1" stopColor={bodyDark} />
-        </linearGradient>
-        <linearGradient id={id("visor")} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#1b1b3a" />
-          <stop offset="1" stopColor="#05050f" />
-        </linearGradient>
-        <linearGradient id={id("cape-vet")} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#ffd66b" />
-          <stop offset="1" stopColor="#c9861a" />
-        </linearGradient>
-        <linearGradient id={id("cape-champ")} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#ff5ccf" />
-          <stop offset="1" stopColor="#7b3cff" />
-        </linearGradient>
         <radialGradient id={id("aura")} cx="0.5" cy="0.5" r="0.5">
-          <stop offset="0" stopColor="#ff5ccf" stopOpacity="0.55" />
+          <stop offset="0" stopColor="#ff5ccf" stopOpacity="0.5" />
           <stop offset="1" stopColor="#7b3cff" stopOpacity="0" />
         </radialGradient>
         <filter id={id("glow")} x="-50%" y="-50%" width="200%" height="200%">
@@ -198,99 +245,70 @@ export const CodiAvatar = forwardRef<SVGSVGElement, CodiAvatarProps>(function Co
           </feMerge>
         </filter>
         <clipPath id={id("flag")}>
-          <rect width="30" height="20" rx="2.5" />
+          <rect width="30" height="20" />
         </clipPath>
       </defs>
 
       {/* ground shadow */}
-      <ellipse cx="150" cy="346" rx="74" ry="9" fill="#000" opacity="0.35" />
+      <ellipse cx={21 * CELL} cy={45.5 * CELL} rx={15 * CELL} ry={1.2 * CELL} fill="#000" opacity="0.35" shapeRendering="auto" />
 
       <g className={still ? "" : "codi-float"}>
-        {/* champion aura */}
-        {cape === "champion" && <circle cx="150" cy="190" r="150" fill={`url(#${id("aura")})`} />}
-
-        {/* cape */}
-        {capeFill && (
-          <path
-            d="M104,178 C90,230 70,280 62,330 Q84,318 104,330 Q126,318 150,332 Q174,318 196,330 Q216,318 238,330 C230,280 210,230 196,178 Z"
-            fill={capeFill}
-            stroke={cape === "champion" ? "#ffb3ec" : "#fff1c2"}
-            strokeOpacity="0.5"
-            strokeWidth="2"
-            filter={cape === "champion" ? `url(#${id("glow")})` : undefined}
-          />
+        {cape === "champion" && (
+          <circle cx={18 * CELL} cy={24 * CELL} r={22 * CELL} fill={`url(#${id("aura")})`} shapeRendering="auto" />
         )}
 
-        {/* antenna */}
-        <line x1="150" y1="42" x2="150" y2="20" stroke={trimDark} strokeWidth="5" strokeLinecap="round" />
-        <circle cx="150" cy="16" r="8" fill={neon ? NEON : trim} className={still ? "" : "codi-blink"} filter={neon ? `url(#${id("glow")})` : undefined} />
+        {/* cape (behind the suit) */}
+        {cape && (
+          <g filter={cape === "champion" ? `url(#${id("glow")})` : undefined}>
+            {many([[9, 20, 18, 2], [8, 22, 20, 8], [7, 30, 22, 9], [7, 39, 4, 1], [13, 39, 4, 1], [19, 39, 4, 1], [25, 39, 4, 1]], capeA, "ca")}
+            {many([[7, 30, 2, 9], [27, 30, 2, 9], [8, 22, 1, 8]], capeB, "cb")}
+          </g>
+        )}
+
+        {/* flag pole + flag */}
+        {px([33, 3, 1, 41], "#d9d9e3", "pole")}
+        <g transform={`translate(${34 * CELL} ${3 * CELL}) scale(${(9 * CELL) / 30} ${(6 * CELL) / 20})`}>
+          <g clipPath={`url(#${id("flag")})`}>
+            <FlagArt flag={codi.flag} />
+          </g>
+        </g>
+        {px([34, 3, 9, 6], "none", "flag-b", { stroke: "#0b0b16", strokeOpacity: 0.35, strokeWidth: 2 })}
 
         {/* legs + boots */}
-        <rect x="110" y="268" width="34" height="52" rx="12" fill={`url(#${id("body")})`} />
-        <rect x="156" y="268" width="34" height="52" rx="12" fill={`url(#${id("body")})`} />
-        <rect x="102" y="312" width="46" height="24" rx="11" fill={trim} />
-        <rect x="152" y="312" width="46" height="24" rx="11" fill={trim} />
-
-        {/* arms + hands */}
-        <g transform="rotate(10 78 186)">
-          <rect x="62" y="180" width="32" height="80" rx="16" fill={`url(#${id("body")})`} />
-          {/* flag patch on the shoulder */}
-          <g transform="translate(65 196) scale(0.87)">
-            <g clipPath={`url(#${id("flag")})`}>
-              <FlagArt flag={codi.flag} />
-            </g>
-            <rect width="30" height="20" rx="2.5" fill="none" stroke={trimDark} strokeWidth="1.2" />
-          </g>
-          <circle cx="78" cy="266" r="16" fill={trim} />
-        </g>
-        <g transform="rotate(-10 222 186)">
-          <rect x="206" y="180" width="32" height="80" rx="16" fill={`url(#${id("body")})`} />
-          <circle cx="222" cy="266" r="16" fill={trim} />
-        </g>
+        {many([[11, 33, 6, 8], [19, 33, 6, 8]], S, "leg")}
+        {many([[12, 36, 4, 1], [20, 36, 4, 1]], W, "knee")}
+        {many([[10, 41, 7, 3], [19, 41, 7, 3]], W, "boot")}
+        {many([[16, 41, 1, 3], [25, 41, 1, 3]], L, "boot-s")}
 
         {/* torso */}
-        <rect x="96" y="172" width="108" height="104" rx="30" fill={`url(#${id("body")})`} stroke={trimDark} strokeOpacity="0.35" strokeWidth="2" />
-        <rect x="96" y="248" width="108" height="10" fill={trim} />
-        {/* chest console with the Coder "C + cursor" mark */}
-        <rect x="120" y="192" width="60" height="44" rx="10" fill="#10102a" stroke={trim} strokeWidth="3" />
-        <text x="134" y="224" fontFamily="ui-monospace, Menlo, monospace" fontWeight="800" fontSize="26" fill="#fff">
-          C
-        </text>
-        <rect x="154" y="204" width="9" height="22" fill={neon ? NEON : "#7ef9ff"} className={still ? "" : "codi-blink"} />
+        {many([[11, 20, 14, 1], [10, 21, 16, 11], [11, 32, 14, 1]], W, "torso")}
+        {many([[10, 21, 1, 11]], S, "torso-s")}
+        {chest.map(([x, y, c], i) => px([x, y, 1, 1], c, `chest${i}`))}
+
+        {/* left arm (hanging) */}
+        {many([[6, 21, 4, 9], [6, 32, 4, 2]], W, "la")}
+        {many([[6, 21, 1, 9]], S, "la-s")}
+        {many([[5, 30, 5, 2]], L, "la-c")}
+
+        {/* right arm (raised, holding the flag) */}
+        {many([[26, 21, 4, 4], [29, 17, 3, 8]], W, "ra")}
+        {many([[29, 17, 1, 8]], S, "ra-s")}
+        {many([[28, 15, 5, 2]], L, "ra-c")}
+        {many([[30, 12, 5, 3]], W, "fist")}
 
         {/* neck */}
-        <rect x="128" y="160" width="44" height="16" rx="6" fill={trimDark} />
+        {many([[12, 18, 12, 2]], S, "neck")}
 
         {/* helmet */}
-        <circle cx="66" cy="104" r="15" fill={trim} />
-        <circle cx="234" cy="104" r="15" fill={trim} />
-        <rect x="70" y="40" width="160" height="128" rx="56" fill={`url(#${id("body")})`} stroke={trim} strokeWidth="8" />
-        {/* visor */}
-        <rect
-          x="92"
-          y="62"
-          width="116"
-          height="84"
-          rx="32"
-          fill={`url(#${id("visor")})`}
-          stroke={neon ? NEON : trimDark}
-          strokeWidth={neon ? 3.5 : 2}
-          filter={neon ? `url(#${id("glow")})` : undefined}
-        />
-        <path d="M106,80 Q116,70 132,70" stroke="#fff" strokeOpacity="0.35" strokeWidth="5" strokeLinecap="round" fill="none" />
-        <text
-          x="150"
-          y="104"
-          textAnchor="middle"
-          dominantBaseline="central"
-          fontFamily="ui-monospace, 'JetBrains Mono', Menlo, Consolas, monospace"
-          fontWeight="700"
-          fontSize={codi.expression.length > 2 ? 30 : 36}
-          fill={visorText}
-          filter={`url(#${id("glow")})`}
-        >
-          {codi.expression}
-        </text>
+        {many([[6, 8, 2, 5], [28, 8, 2, 5]], S, "ear")}
+        {many([[11, 1, 14, 1], [9, 2, 18, 1], [8, 3, 20, 13], [9, 16, 18, 1], [11, 17, 14, 1]], W, "helm")}
+        {many([[8, 3, 1, 13], [9, 16, 2, 1]], S, "helm-s")}
+        {/* visor frame + screen */}
+        <g filter={neon ? `url(#${id("glow")})` : undefined}>{px([10, 4, 16, 11], frame, "frame")}</g>
+        {px([11, 5, 14, 9], "#05050c", "screen")}
+        <g filter={neon ? `url(#${id("glow")})` : undefined}>
+          {glyphCells(codi.expression).map(([x, y], i) => px([x, y, 1, 1], glyph, `g${i}`))}
+        </g>
       </g>
     </svg>
   );
@@ -338,14 +356,16 @@ export async function renderCodiCard(svg: SVGSVGElement, name: string, logoUrl?:
 
   // avatar
   const clone = svg.cloneNode(true) as SVGSVGElement;
-  clone.setAttribute("width", "600");
-  clone.setAttribute("height", "720");
+  const AW = 640;
+  const AH = Math.round((AW * CODI_VIEWBOX.h) / CODI_VIEWBOX.w);
+  clone.setAttribute("width", String(AW));
+  clone.setAttribute("height", String(AH));
   clone.querySelectorAll(".codi-float,.codi-blink").forEach((el) => el.removeAttribute("class"));
   const xml = new XMLSerializer().serializeToString(clone);
   const svgUrl = URL.createObjectURL(new Blob([xml], { type: "image/svg+xml;charset=utf-8" }));
   try {
     const img = await loadImage(svgUrl);
-    ctx.drawImage(img, (W - 600) / 2, 220, 600, 720);
+    ctx.drawImage(img, (W - AW) / 2, 236, AW, AH);
   } finally {
     URL.revokeObjectURL(svgUrl);
   }
